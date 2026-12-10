@@ -262,19 +262,39 @@ func GetInt(s []string, def int) int {
 }
 
 type RawMode struct {
+	mu    sync.Mutex
 	state *State
+	stack []*State
 }
 
 func (r *RawMode) Enter() (err error) {
-	r.state, err = MakeRaw(GetStdin())
-	return err
+	state, err := MakeRaw(GetStdin())
+	if err != nil {
+		return err
+	}
+
+	r.mu.Lock()
+	r.state = state
+	r.stack = append(r.stack, state)
+	r.mu.Unlock()
+	return nil
 }
 
 func (r *RawMode) Exit() error {
-	if r.state == nil {
+	r.mu.Lock()
+	if len(r.stack) > 0 {
+		state := r.stack[len(r.stack)-1]
+		r.stack = r.stack[:len(r.stack)-1]
+		r.state = state
+		r.mu.Unlock()
+		return Restore(GetStdin(), state)
+	}
+	state := r.state
+	r.mu.Unlock()
+	if state == nil {
 		return nil
 	}
-	return Restore(GetStdin(), r.state)
+	return Restore(GetStdin(), state)
 }
 
 // -----------------------------------------------------------------------------

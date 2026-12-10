@@ -21,6 +21,13 @@ type Terminal struct {
 	sleeping  int32
 
 	sizeChan chan string
+
+	rawMu     sync.Mutex
+	rawLeases []rawLease
+}
+
+type rawLease struct {
+	exit func() error
 }
 
 func NewTerminal(cfg *Config) (*Terminal, error) {
@@ -54,11 +61,37 @@ func (t *Terminal) SleepToResume() {
 }
 
 func (t *Terminal) EnterRawMode() (err error) {
-	return t.cfg.FuncMakeRaw()
+	cfg := t.currentConfig()
+	makeRaw := cfg.FuncMakeRaw
+	exitRaw := cfg.FuncExitRaw
+	if err = makeRaw(); err != nil {
+		return err
+	}
+
+	lease := rawLease{exit: exitRaw}
+	t.rawMu.Lock()
+	t.rawLeases = append(t.rawLeases, lease)
+	t.rawMu.Unlock()
+	return nil
 }
 
 func (t *Terminal) ExitRawMode() (err error) {
-	return t.cfg.FuncExitRaw()
+	t.rawMu.Lock()
+	if len(t.rawLeases) > 0 {
+		lease := t.rawLeases[len(t.rawLeases)-1]
+		t.rawLeases = t.rawLeases[:len(t.rawLeases)-1]
+		t.rawMu.Unlock()
+		return lease.exit()
+	}
+	t.rawMu.Unlock()
+
+	return t.currentConfig().FuncExitRaw()
+}
+
+func (t *Terminal) currentConfig() *Config {
+	t.m.Lock()
+	defer t.m.Unlock()
+	return t.cfg
 }
 
 func (t *Terminal) Write(b []byte) (int, error) {
